@@ -151,6 +151,14 @@
     .manager-actions button { padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: transparent; cursor: pointer; font-size: 10px; }
     .manager-actions button:hover { border-color: var(--accent); }
     .manager-actions .delete-product:hover { border-color: var(--danger); color: var(--danger); }
+    .sales-modal { width: min(100%, 620px); }
+    .sales-history-list { padding: 7px 20px 20px; }
+    .sales-history-item { padding: 14px 0; border-bottom: 1px solid #ffffff0d; }
+    .sales-history-heading, .sales-history-total { display: flex; justify-content: space-between; gap: 12px; }
+    .sales-history-heading strong { font-size: 12px; }
+    .sales-history-heading span, .sales-history-lines, .sales-history-total { color: var(--muted); font-size: 10px; }
+    .sales-history-lines { margin: 8px 0; overflow-wrap: anywhere; }
+    .sales-history-total strong { color: var(--green); font-size: 10px; }
     .receipt-modal { width: min(100%, 400px); }
     .receipt { margin: 20px; padding: 22px; background: #f5f0e5; color: #24231f; font-family: "Courier New", monospace; box-shadow: 0 8px 22px #0004; }
     .receipt-brand { text-align: center; }
@@ -194,4 +202,22 @@
       .payment-panel .cart-bottom { padding: 18px; }
       .payment-panel .summary-line.total strong { font-size: 30px; }
       .payment-actions .primary-button { min-width: 0; }
+    }
+    @media (max-width: 400px) {
+      .topbar { padding: 0 10px; }
+      .brand { gap: 8px; }
+      .brand-mark { width: 32px; height: 32px; border-radius: 10px; font-size: 17px; }
+      .brand-name { font-size: 14px; letter-spacing: .11em; }
+      .brand-subtitle { font-size: 8px; letter-spacing: .1em; }
+      .topbar-right { gap: 0; }
+      .outline-button { padding: 8px; font-size: 10px; white-space: nowrap; }
+      .main-layout { padding-right: 10px; padding-left: 10px; }
+      .welcome-copy { font-size: 12px; }
+      .product-card { min-height: 148px; }
+      .cart-bottom { padding: 14px; }
+      .payment-layout { padding: 12px 10px; }
+      .payment-panel .cart-heading { padding: 18px 15px; }
+      .payment-panel .cart-items { padding: 8px 15px; }
+      .payment-panel .cart-bottom { padding: 14px; }
+      .payment-panel .summary-line.total strong { font-size: 26px; }
     }

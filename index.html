@@ -50,6 +50,7 @@
           <div class="summary-line total"><span>Total due</span><strong id="total">₱0.00</strong></div>
           <button class="primary-button" id="proceedPaymentButton" type="button" disabled>PROCEED TO PAYMENT &nbsp; →</button>
           <button class="text-button" id="clearCartButton" type="button">Clear order</button>
+          <button class="text-button" id="salesHistoryButton" type="button">Recent sales</button>
         </div>
       </aside>
     </main>
@@ -98,54 +99,52 @@
       <div class="receipt-actions"><button class="primary-button close-receipt" type="button">New order</button></div>
     </section>
   </div>
+  <div class="modal-backdrop" id="salesModal" hidden>
+    <section class="modal sales-modal" role="dialog" aria-modal="true" aria-labelledby="salesTitle">
+      <div class="modal-header"><h2 id="salesTitle">Recent sales</h2><button class="icon-button close-modal" type="button" aria-label="Close sales history">×</button></div>
+      <div class="sales-history-list" id="salesHistoryList"></div>
+    </section>
+  </div>
   <div class="toast" id="toast" role="status" hidden></div>
 
   <script>
     (() => {
       "use strict";
-      const STORAGE_KEYS = { products: "ember-pos-products-v1", receipt: "ember-pos-receipt-number-v1" };
       const categories = ["Burgers", "Silog", "Sides", "Drinks"];
-      const defaultProducts = [
-        { id: "hamburger", name: "Hamburger", category: "Burgers", price: 99, emoji: "🍔" },
-        { id: "cheeseburger", name: "Cheeseburger", category: "Burgers", price: 119, emoji: "🍔" },
-        { id: "fries", name: "Fries", category: "Sides", price: 59, emoji: "🍟" },
-        { id: "tocilog", name: "Tocilog", category: "Silog", price: 109, emoji: "🍳" },
-        { id: "porksilog", name: "Porksilog", category: "Silog", price: 119, emoji: "🍖" },
-        { id: "hotsilog", name: "Hotsilog", category: "Silog", price: 99, emoji: "🌭" },
-        { id: "chicksilog", name: "Chicksilog", category: "Silog", price: 129, emoji: "🍗" },
-        { id: "tapsilog", name: "Tapsilog", category: "Silog", price: 129, emoji: "🥩" },
-        { id: "softdrinks", name: "Softdrinks", category: "Drinks", price: 35, emoji: "🥤" },
-        { id: "ice-tea", name: "Ice tea", category: "Drinks", price: 35, emoji: "🧋" },
-        { id: "bottled-water", name: "Bottled water", category: "Drinks", price: 25, emoji: "💧" }
-      ];
       const peso = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
       const $ = (id) => document.getElementById(id);
-      let products = loadProducts();
+      let products = [];
       let cart = new Map();
       let activeCategory = "All";
       let toastTimer;
+      let salePending = false;
+      let pendingSaleKey = null;
+      let pendingSalePayload = null;
+      let menuWritePending = false;
 
-      function loadProducts() {
-        try {
-          const saved = localStorage.getItem(STORAGE_KEYS.products);
-          if (!saved) return [...defaultProducts];
-          const parsed = JSON.parse(saved);
-          if (!Array.isArray(parsed) || parsed.some((p) => !p.id || !p.name || !categories.includes(p.category) || !Number.isFinite(p.price))) {
-            throw new Error("Saved menu data is invalid.");
-          }
-          return parsed;
-        } catch (error) {
-          console.error("Could not load the saved menu:", error);
-          return [...defaultProducts];
-        }
+      async function apiRequest(path, options) {
+        const response = await fetch(path, {
+          headers: { "Content-Type": "application/json" },
+          ...options
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+        return result;
       }
 
-      function saveProducts() {
+      function loadProducts() {
+        return apiRequest("/api/products");
+      }
+
+      async function saveProducts(nextProducts) {
+        menuWritePending = true;
         try {
-          localStorage.setItem(STORAGE_KEYS.products, JSON.stringify(products));
-        } catch (error) {
-          console.error("Could not save the menu:", error);
-          showToast("Menu changes could not be saved in this browser.");
+          return await apiRequest("/api/products", {
+            method: "PUT",
+            body: JSON.stringify(nextProducts)
+          });
+        } finally {
+          menuWritePending = false;
         }
       }
 
@@ -169,7 +168,7 @@
         const visible = products.filter((product) => activeCategory === "All" || product.category === activeCategory);
         $("menuCount").textContent = `${products.length} MENU ITEMS`;
         $("productGrid").innerHTML = visible.length ? visible.map((product) => `
-          <button class="product-card" type="button" data-product-id="${escapeHtml(product.id)}" aria-label="Add ${escapeHtml(product.name)}, ${peso.format(product.price)}">
+          <button class="product-card" type="button" data-product-id="${escapeHtml(product.id)}" aria-label="Add ${escapeHtml(product.name)}, ${peso.format(product.price)}" ${pendingSaleKey ? "disabled" : ""}>
             <span class="product-add" aria-hidden="true">+</span>
             <span class="product-art" aria-hidden="true">${escapeHtml(product.emoji || "🍽️")}</span>
             <span class="product-name">${escapeHtml(product.name)}</span>
@@ -182,6 +181,7 @@
       }
 
       function addToCart(id) {
+        if (pendingSaleKey) return;
         const product = products.find((item) => item.id === id);
         if (!product) return;
         const item = cart.get(id);
@@ -207,9 +207,9 @@
           return `<tr>
             <td class="table-product">${escapeHtml(product.name)}</td>
             <td><div class="table-qty">
-              <button class="qty-button" type="button" data-qty="-1" data-id="${escapeHtml(product.id)}" aria-label="Remove one ${escapeHtml(product.name)}">−</button>
+              <button class="qty-button" type="button" data-qty="-1" data-id="${escapeHtml(product.id)}" aria-label="Remove one ${escapeHtml(product.name)}" ${pendingSaleKey ? "disabled" : ""}>−</button>
               <span class="qty-number">${item.quantity}</span>
-              <button class="qty-button" type="button" data-qty="1" data-id="${escapeHtml(product.id)}" aria-label="Add one ${escapeHtml(product.name)}">+</button>
+              <button class="qty-button" type="button" data-qty="1" data-id="${escapeHtml(product.id)}" aria-label="Add one ${escapeHtml(product.name)}" ${pendingSaleKey ? "disabled" : ""}>+</button>
             </div></td>
             <td>${peso.format(product.price)}</td><td>${peso.format(product.price * item.quantity)}</td>
           </tr>`;
@@ -219,14 +219,15 @@
           return `<div class="cart-item">
             <div><div class="cart-item-name">${escapeHtml(product.name)}</div><div class="cart-item-price">${peso.format(product.price)} each</div></div>
             <div class="cart-item-controls">
-              <button class="qty-button" type="button" data-qty="-1" data-id="${escapeHtml(product.id)}" aria-label="Remove one ${escapeHtml(product.name)}">−</button>
+              <button class="qty-button" type="button" data-qty="-1" data-id="${escapeHtml(product.id)}" aria-label="Remove one ${escapeHtml(product.name)}" ${pendingSaleKey ? "disabled" : ""}>−</button>
               <span class="qty-number">${item.quantity}</span>
-              <button class="qty-button" type="button" data-qty="1" data-id="${escapeHtml(product.id)}" aria-label="Add one ${escapeHtml(product.name)}">+</button>
+              <button class="qty-button" type="button" data-qty="1" data-id="${escapeHtml(product.id)}" aria-label="Add one ${escapeHtml(product.name)}" ${pendingSaleKey ? "disabled" : ""}>+</button>
             </div>
             <div class="cart-item-total"><span>${item.quantity} × ${peso.format(product.price)}</span><strong>${peso.format(product.price * item.quantity)}</strong></div>
           </div>`;
         }).join("") : `<div class="cart-empty"><span>🧾</span>Your order is empty<br>Choose something delicious.</div>`;
-        $("paymentCartItems").querySelectorAll("[data-qty]").forEach((button) => button.addEventListener("click", () => {
+        document.querySelectorAll(".order-table-wrap [data-qty], #paymentCartItems [data-qty]").forEach((button) => button.addEventListener("click", () => {
+          if (pendingSaleKey) return;
           const item = cart.get(button.dataset.id);
           if (!item) return;
           const next = item.quantity + Number(button.dataset.qty);
@@ -243,7 +244,10 @@
         $("paymentOrderLabel").textContent = count ? `${count} ${count === 1 ? "item" : "items"} in this order` : "Order ready to start";
         updateChange();
         $("proceedPaymentButton").disabled = !entries.length;
-        $("checkoutButton").disabled = !entries.length || Number($("amountReceived").value) < total || Number($("amountReceived").value) <= 0;
+        $("checkoutButton").disabled = salePending || !entries.length || Number($("amountReceived").value) < total || Number($("amountReceived").value) <= 0;
+        $("amountReceived").disabled = Boolean(pendingSaleKey);
+        $("clearCartButton").disabled = Boolean(pendingSaleKey);
+        $("manageMenuButton").disabled = Boolean(pendingSaleKey);
       }
 
       function updateChange() {
@@ -256,13 +260,38 @@
         $("changeLabel").textContent = insufficient ? "Insufficient amount" : "Change";
         $("changeLabel").classList.toggle("short", insufficient);
         if (total > 0 && received < total) $("changeAmount").textContent = peso.format(total - received);
-        $("checkoutButton").disabled = !cart.size || received < total || received <= 0;
+        $("checkoutButton").disabled = salePending || !cart.size || received < total || received <= 0;
       }
 
       function openManager() {
+        if (pendingSaleKey) return;
         renderManagerList();
         $("managerModal").hidden = false;
         $("productName").focus();
+      }
+
+      async function openSalesHistory() {
+        $("salesModal").hidden = false;
+        $("salesHistoryList").innerHTML = `<div class="cart-empty">Loading sales history…</div>`;
+        $("salesHistoryButton").disabled = true;
+        try {
+          const sales = await apiRequest("/api/sales");
+          $("salesHistoryList").innerHTML = sales.length ? sales.map((sale) => {
+            const soldAt = new Date(sale.created_at);
+            const items = sale.lines.map((line) => `${escapeHtml(line.name)} × ${line.quantity}`).join(", ");
+            return `<article class="sales-history-item">
+              <div class="sales-history-heading"><strong>${escapeHtml(sale.receipt_number)}</strong><span>${escapeHtml(soldAt.toLocaleString("en-PH"))}</span></div>
+              <div class="sales-history-lines">${items}</div>
+              <div class="sales-history-total"><span>Total ${peso.format(sale.total)} · Received ${peso.format(sale.received)}</span><strong>Change ${peso.format(sale.change)}</strong></div>
+            </article>`;
+          }).join("") : `<div class="cart-empty">No completed sales yet.</div>`;
+        } catch (error) {
+          console.error("Could not load sales history:", error);
+          $("salesHistoryList").innerHTML = `<div class="cart-empty">Sales history could not be loaded.</div>`;
+          showToast(`Sales history failed: ${error.message}`);
+        } finally {
+          $("salesHistoryButton").disabled = false;
+        }
       }
 
       function renderManagerList() {
@@ -276,6 +305,7 @@
       }
 
       function editProduct(id) {
+        if (pendingSaleKey) return;
         const product = products.find((item) => item.id === id);
         if (!product) return;
         $("productId").value = product.id;
@@ -295,16 +325,21 @@
         $("cancelEditButton").hidden = true;
       }
 
-      function deleteProduct(id) {
+      async function deleteProduct(id) {
+        if (pendingSaleKey) return;
         const product = products.find((item) => item.id === id);
         if (!product || !window.confirm(`Remove "${product.name}" from the menu?`)) return;
-        products = products.filter((item) => item.id !== id);
-        cart.delete(id);
-        saveProducts();
-        resetProductForm();
-        renderManagerList();
-        renderMenu();
-        renderCart();
+        try {
+          products = await saveProducts(products.filter((item) => item.id !== id));
+          cart.delete(id);
+          resetProductForm();
+          renderManagerList();
+          renderMenu();
+          renderCart();
+        } catch (error) {
+          console.error("Could not delete the menu item:", error);
+          showToast(`Menu change failed: ${error.message}`);
+        }
       }
 
       function showToast(message) {
@@ -315,21 +350,8 @@
         toastTimer = window.setTimeout(() => { toast.hidden = true; }, 2800);
       }
 
-      function getNextReceiptNumber() {
-        let current = 0;
-        try {
-          current = Number(localStorage.getItem(STORAGE_KEYS.receipt)) || 0;
-          current += 1;
-          localStorage.setItem(STORAGE_KEYS.receipt, String(current));
-        } catch (error) {
-          console.error("Could not persist the receipt number:", error);
-          showToast("Receipt number could not be saved; using a session-only number.");
-          current += Date.now() % 100000;
-        }
-        return `WPK-${String(current).padStart(6, "0")}`;
-      }
-
-      function completeSale() {
+      async function completeSale() {
+        if (salePending) return;
         const total = getTotal();
         const received = Number($("amountReceived").value);
         if (!cart.size) {
@@ -341,30 +363,53 @@
           $("amountReceived").focus();
           return;
         }
-        const now = new Date();
-        const receiptNumber = getNextReceiptNumber();
-        const lines = [...cart.values()].map((item) => {
-          const product = products.find((entry) => entry.id === item.productId);
-          return { name: product.name, quantity: item.quantity, price: product.price };
-        });
-        $("receiptContent").innerHTML = `
-          <div class="receipt-brand"><strong>WONDER PETS</strong><span>KITCHEN · THANK YOU FOR YOUR ORDER</span></div>
-          <div class="receipt-rule"></div>
-          <div class="receipt-meta"><div>Receipt: ${escapeHtml(receiptNumber)}</div><div>Date: ${escapeHtml(now.toLocaleDateString("en-PH"))}</div><div>Time: ${escapeHtml(now.toLocaleTimeString("en-PH"))}</div></div>
-          <div class="receipt-rule"></div>
-          ${lines.map((line) => `<div class="receipt-line"><span>${escapeHtml(line.name)} × ${line.quantity}</span><span>${peso.format(line.price * line.quantity)}</span></div>`).join("")}
-          <div class="receipt-rule"></div>
-          <div class="receipt-line receipt-total"><span>TOTAL</span><span>${peso.format(total)}</span></div>
-          <div class="receipt-line"><span>AMOUNT RECEIVED</span><span>${peso.format(received)}</span></div>
-          <div class="receipt-line"><span>CHANGE</span><span>${peso.format(received - total)}</span></div>
-          <div class="receipt-rule"></div><div class="receipt-thanks">Enjoy something delicious!<br>— WONDER PETS KITCHEN —</div>`;
-        $("receiptModal").hidden = false;
-        cart.clear();
-        $("amountReceived").value = "";
+        salePending = true;
+        if (!pendingSaleKey) {
+          pendingSaleKey = crypto.randomUUID();
+          pendingSalePayload = {
+            idempotency_key: pendingSaleKey,
+            received,
+            items: [...cart.values()].map((item) => ({
+              product_id: item.productId,
+              quantity: item.quantity
+            }))
+          };
+        }
         renderCart();
-        history.replaceState({ page: "order" }, "", window.location.pathname + window.location.search);
-        showPage("order", false);
-        $("receiptModal").querySelector(".close-receipt").focus();
+        try {
+          const sale = await apiRequest("/api/sales", {
+            method: "POST",
+            body: JSON.stringify(pendingSalePayload)
+          });
+          const soldAt = new Date(sale.created_at);
+          $("receiptContent").innerHTML = `
+            <div class="receipt-brand"><strong>WONDER PETS</strong><span>KITCHEN · THANK YOU FOR YOUR ORDER</span></div>
+            <div class="receipt-rule"></div>
+            <div class="receipt-meta"><div>Receipt: ${escapeHtml(sale.receipt_number)}</div><div>Date: ${escapeHtml(soldAt.toLocaleDateString("en-PH"))}</div><div>Time: ${escapeHtml(soldAt.toLocaleTimeString("en-PH"))}</div></div>
+            <div class="receipt-rule"></div>
+            ${sale.lines.map((line) => `<div class="receipt-line"><span>${escapeHtml(line.name)} × ${line.quantity}</span><span>${peso.format(line.price * line.quantity)}</span></div>`).join("")}
+            <div class="receipt-rule"></div>
+            <div class="receipt-line receipt-total"><span>TOTAL</span><span>${peso.format(sale.total)}</span></div>
+            <div class="receipt-line"><span>AMOUNT RECEIVED</span><span>${peso.format(sale.received)}</span></div>
+            <div class="receipt-line"><span>CHANGE</span><span>${peso.format(sale.change)}</span></div>
+            <div class="receipt-rule"></div><div class="receipt-thanks">Enjoy something delicious!<br>— WONDER PETS KITCHEN —</div>`;
+          pendingSaleKey = null;
+          pendingSalePayload = null;
+          $("receiptModal").hidden = false;
+          cart.clear();
+          $("amountReceived").value = "";
+          renderCart();
+          history.replaceState({ page: "order" }, "", window.location.pathname + window.location.search);
+          showPage("order", false);
+          $("receiptModal").querySelector(".close-receipt").focus();
+        } catch (error) {
+          console.error("Could not save the sale:", error);
+          showToast(`Sale could not be saved. Please retry: ${error.message}`);
+        } finally {
+          salePending = false;
+          renderMenu();
+          renderCart();
+        }
       }
 
       function closeModal(modal) {
@@ -388,6 +433,7 @@
       }
 
       $("manageMenuButton").addEventListener("click", openManager);
+      $("salesHistoryButton").addEventListener("click", openSalesHistory);
       $("amountReceived").addEventListener("input", updateChange);
       $("amountReceived").addEventListener("keydown", (event) => {
         if (event.key === "Enter") { event.preventDefault(); completeSale(); }
@@ -397,13 +443,15 @@
       $("backToOrderButton").addEventListener("click", () => history.back());
       window.addEventListener("popstate", () => showPage(window.location.hash === "#payment" ? "payment" : "order", false));
       $("clearCartButton").addEventListener("click", () => {
+        if (pendingSaleKey) return;
         cart.clear();
         $("amountReceived").value = "";
         renderCart();
       });
       $("cancelEditButton").addEventListener("click", resetProductForm);
-      $("productForm").addEventListener("submit", (event) => {
+      $("productForm").addEventListener("submit", async (event) => {
         event.preventDefault();
+        if (pendingSaleKey) return;
         const id = $("productId").value;
         const name = $("productName").value.trim();
         const category = $("productCategory").value;
@@ -413,18 +461,20 @@
           showToast("Enter a product name, category, and valid price.");
           return;
         }
-        if (id) {
-          products = products.map((item) => item.id === id ? { ...item, name, category, price, emoji } : item);
-          showToast("Product updated.");
-        } else {
-          products.push({ id: `product-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, category, price, emoji });
-          showToast("Product added to the menu.");
+        const nextProducts = id
+          ? products.map((item) => item.id === id ? { ...item, name, category, price, emoji } : item)
+          : [...products, { id: `product-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name, category, price, emoji }];
+        try {
+          products = await saveProducts(nextProducts);
+          showToast(id ? "Product updated." : "Product added to the menu.");
+          resetProductForm();
+          renderManagerList();
+          renderMenu();
+          renderCart();
+        } catch (error) {
+          console.error("Could not save the menu:", error);
+          showToast(`Menu change failed: ${error.message}`);
         }
-        saveProducts();
-        resetProductForm();
-        renderManagerList();
-        renderMenu();
-        renderCart();
       });
       document.querySelectorAll(".close-modal").forEach((button) => button.addEventListener("click", () => closeModal(button.closest(".modal-backdrop"))));
       document.querySelector(".close-receipt").addEventListener("click", () => closeModal($("receiptModal")));
@@ -441,11 +491,37 @@
         $("clockTime").textContent = now.toLocaleTimeString("en-PH", { hour: "2-digit", minute: "2-digit" });
         $("clockDate").textContent = now.toLocaleDateString("en-PH", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
       }
+      async function initialize() {
+        try {
+          products = await loadProducts();
+          renderMenu();
+          renderCart();
+          showPage(window.location.hash === "#payment" ? "payment" : "order", false);
+        } catch (error) {
+          console.error("Could not load the shared menu:", error);
+          showToast(`Could not load shared POS data: ${error.message}`);
+        }
+      }
+      async function synchronizeMenu() {
+        if (menuWritePending || salePending || pendingSaleKey || !$("managerModal").hidden) return;
+        try {
+          const latestProducts = await loadProducts();
+          if (JSON.stringify(latestProducts) !== JSON.stringify(products)) {
+            products = latestProducts;
+            renderMenu();
+            renderCart();
+          }
+        } catch (error) {
+          console.error("Could not synchronize the shared menu:", error);
+        }
+      }
       updateClock();
       window.setInterval(updateClock, 1000);
-      renderMenu();
-      renderCart();
-      showPage(window.location.hash === "#payment" ? "payment" : "order", false);
+      window.setInterval(synchronizeMenu, 30000);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) synchronizeMenu();
+      });
+      initialize();
     })();
   </script>
 </body>
