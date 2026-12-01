@@ -16,7 +16,9 @@
       </div>
       <div class="topbar-right">
         <div class="live-clock"><strong id="clockTime"></strong><span id="clockDate"></span></div>
-        <button class="outline-button" id="manageMenuButton" type="button">⚙ &nbsp; Manage menu</button>
+        <button class="outline-button" id="adminLoginButton" type="button" disabled>🔒 &nbsp; Admin login</button>
+        <button class="outline-button" id="manageMenuButton" type="button" hidden>⚙ &nbsp; Manage menu</button>
+        <button class="outline-button" id="adminLogoutButton" type="button" hidden>Log out</button>
       </div>
     </header>
 
@@ -77,6 +79,16 @@
     </main>
   </div>
 
+  <div class="modal-backdrop" id="adminLoginModal" hidden>
+    <section class="modal admin-login-modal" role="dialog" aria-modal="true" aria-labelledby="adminLoginTitle">
+      <div class="modal-header"><h2 id="adminLoginTitle">Admin login</h2><button class="icon-button close-modal" type="button" aria-label="Close">×</button></div>
+      <form class="product-form" id="adminLoginForm">
+        <div class="field"><label for="adminPassword">Admin password</label><input id="adminPassword" type="password" required maxlength="1024" autocomplete="current-password"></div>
+        <div class="form-actions"><button class="outline-button close-login" type="button">Cancel</button><button class="primary-button" id="adminLoginSubmit" type="submit">Sign in</button></div>
+      </form>
+    </section>
+  </div>
+
   <div class="modal-backdrop" id="managerModal" hidden>
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="managerTitle">
       <div class="modal-header"><h2 id="managerTitle">Menu management</h2><button class="icon-button close-modal" type="button" aria-label="Close">×</button></div>
@@ -85,7 +97,12 @@
         <div class="field"><label for="productName">Product name</label><input id="productName" required maxlength="40" placeholder="e.g. Classic Burger"></div>
         <div class="field"><label for="productCategory">Category</label><select id="productCategory" required></select></div>
         <div class="field"><label for="productPrice">Price (₱)</label><input id="productPrice" type="number" min="0.01" step="0.01" required placeholder="0.00"></div>
-        <div class="field"><label for="productEmoji">Icon (emoji)</label><input id="productEmoji" maxlength="4" placeholder="🍔"></div>
+        <div class="field">
+          <span class="field-label" id="productEmojiLabel">Choose an icon</span>
+          <div class="emoji-picker" id="productEmojiPicker" role="group" aria-labelledby="productEmojiLabel"></div>
+          <label for="productEmoji">Or enter a custom emoji</label>
+          <input id="productEmoji" value="🍽️" maxlength="4" placeholder="🍔">
+        </div>
         <div class="form-actions"><button class="outline-button" id="cancelEditButton" type="button" hidden>Cancel edit</button><button class="primary-button" id="saveProductButton" type="submit">Add product</button></div>
       </form>
       <div class="manager-list"><h3>Products on menu</h3><div id="managerProductList"></div></div>
@@ -103,6 +120,10 @@
     <section class="modal sales-modal" role="dialog" aria-modal="true" aria-labelledby="salesTitle">
       <div class="modal-header"><h2 id="salesTitle">Recent sales</h2><button class="icon-button close-modal" type="button" aria-label="Close sales history">×</button></div>
       <div class="sales-history-list" id="salesHistoryList"></div>
+      <div class="daily-sales-summary" aria-live="polite">
+        <span id="dailySalesLabel">Total Sale: Calculating today's sales…</span>
+        <strong id="dailySalesTotal">₱0.00</strong>
+      </div>
     </section>
   </div>
   <div class="toast" id="toast" role="status" hidden></div>
@@ -111,6 +132,26 @@
     (() => {
       "use strict";
       const categories = ["Burgers", "Silog", "Sides", "Drinks"];
+      const productIcons = [
+        { emoji: "🍽️", label: "Meal" },
+        { emoji: "🍔", label: "Burger" },
+        { emoji: "🍟", label: "Fries" },
+        { emoji: "🍕", label: "Pizza" },
+        { emoji: "🌭", label: "Hot dog" },
+        { emoji: "🍗", label: "Chicken" },
+        { emoji: "🥩", label: "Meat" },
+        { emoji: "🍳", label: "Egg" },
+        { emoji: "🍚", label: "Rice" },
+        { emoji: "🥪", label: "Sandwich" },
+        { emoji: "🍜", label: "Noodles" },
+        { emoji: "🥗", label: "Salad" },
+        { emoji: "🍰", label: "Cake" },
+        { emoji: "🍩", label: "Donut" },
+        { emoji: "🥤", label: "Soft drink" },
+        { emoji: "🧋", label: "Milk tea" },
+        { emoji: "☕", label: "Coffee" },
+        { emoji: "💧", label: "Water" },
+      ];
       const peso = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" });
       const $ = (id) => document.getElementById(id);
       let products = [];
@@ -121,6 +162,7 @@
       let pendingSaleKey = null;
       let pendingSalePayload = null;
       let menuWritePending = false;
+      let adminAuthenticated = false;
 
       async function apiRequest(path, options) {
         const response = await fetch(path, {
@@ -128,18 +170,28 @@
           ...options
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+        if (!response.ok) {
+          if (response.status === 401 && adminAuthenticated && path !== "api/admin/login") {
+            setAdminAuthenticated(false);
+            closeModal($("managerModal"));
+            showAdminLogin();
+            showToast("Admin session expired. Please sign in again.");
+          }
+          const error = new Error(result.error || `Request failed (${response.status}).`);
+          error.status = response.status;
+          throw error;
+        }
         return result;
       }
 
       function loadProducts() {
-        return apiRequest("/api/products");
+        return apiRequest("api/products");
       }
 
       async function saveProducts(nextProducts) {
         menuWritePending = true;
         try {
-          return await apiRequest("/api/products", {
+          return await apiRequest("api/products", {
             method: "PUT",
             body: JSON.stringify(nextProducts)
           });
@@ -265,17 +317,70 @@
 
       function openManager() {
         if (pendingSaleKey) return;
+        if (!adminAuthenticated) {
+          showAdminLogin();
+          return;
+        }
         renderManagerList();
         $("managerModal").hidden = false;
         $("productName").focus();
       }
 
+      function showAdminLogin() {
+        $("adminLoginModal").hidden = false;
+        $("adminPassword").focus();
+      }
+
+      function setAdminAuthenticated(authenticated) {
+        adminAuthenticated = authenticated;
+        $("adminLoginButton").hidden = authenticated;
+        $("manageMenuButton").hidden = !authenticated;
+        $("adminLogoutButton").hidden = !authenticated;
+      }
+
+      async function initializeAdminSession() {
+        try {
+          const session = await apiRequest("api/admin/session");
+          setAdminAuthenticated(session.authenticated === true);
+        } catch (error) {
+          console.error("Could not check the admin session:", error);
+          showToast(`Admin sign-in status unavailable: ${error.message}`);
+        } finally {
+          $("adminLoginButton").disabled = false;
+        }
+      }
+
       async function openSalesHistory() {
         $("salesModal").hidden = false;
         $("salesHistoryList").innerHTML = `<div class="cart-empty">Loading sales history…</div>`;
+        $("dailySalesTotal").textContent = "…";
+        $("dailySalesLabel").textContent = "Total Sale: Calculating today's sales…";
         $("salesHistoryButton").disabled = true;
         try {
-          const sales = await apiRequest("/api/sales");
+          const [salesResult, dailySalesResult] = await Promise.allSettled([
+            apiRequest("api/sales"),
+            apiRequest("api/sales/daily-total")
+          ]);
+          if (salesResult.status === "rejected") throw salesResult.reason;
+          const sales = salesResult.value;
+          if (dailySalesResult.status === "fulfilled") {
+            const dailySales = dailySalesResult.value;
+            const saleDate = new Date(`${dailySales.date}T12:00:00Z`);
+            const formattedDate = saleDate.toLocaleDateString("en-PH", {
+              timeZone: "Asia/Manila",
+              month: "2-digit",
+              day: "2-digit",
+              year: "numeric"
+            });
+            $("dailySalesTotal").textContent = peso.format(dailySales.total);
+            $("dailySalesLabel").textContent = `Total Sale ${formattedDate}:`;
+          } else {
+            const error = dailySalesResult.reason;
+            console.error("Could not load the daily sales total:", error);
+            $("dailySalesTotal").textContent = "Unavailable";
+            $("dailySalesLabel").textContent = "Total Sale: Daily total could not be calculated.";
+            showToast(`Daily sales total failed: ${error.message}`);
+          }
           $("salesHistoryList").innerHTML = sales.length ? sales.map((sale) => {
             const soldAt = new Date(sale.created_at);
             const items = sale.lines.map((line) => `${escapeHtml(line.name)} × ${line.quantity}`).join(", ");
@@ -304,6 +409,30 @@
         $("managerProductList").querySelectorAll("[data-delete]").forEach((button) => button.addEventListener("click", () => deleteProduct(button.dataset.delete)));
       }
 
+      function updateIconPicker() {
+        const selectedEmoji = $("productEmoji").value;
+        $("productEmojiPicker").querySelectorAll("[data-emoji]").forEach((button) => {
+          const selected = button.dataset.emoji === selectedEmoji;
+          button.classList.toggle("selected", selected);
+          button.setAttribute("aria-pressed", String(selected));
+        });
+      }
+
+      function initializeIconPicker() {
+        $("productEmojiPicker").innerHTML = productIcons.map(({ emoji, label }) =>
+          `<button class="emoji-option" type="button" data-emoji="${escapeHtml(emoji)}" aria-label="${escapeHtml(label)} icon" aria-pressed="false">${escapeHtml(emoji)}</button>`
+        ).join("");
+        $("productEmojiPicker").addEventListener("click", (event) => {
+          if (!(event.target instanceof Element)) return;
+          const button = event.target.closest("[data-emoji]");
+          if (!button) return;
+          $("productEmoji").value = button.dataset.emoji;
+          updateIconPicker();
+        });
+        $("productEmoji").addEventListener("input", updateIconPicker);
+        updateIconPicker();
+      }
+
       function editProduct(id) {
         if (pendingSaleKey) return;
         const product = products.find((item) => item.id === id);
@@ -313,6 +442,7 @@
         $("productCategory").value = product.category;
         $("productPrice").value = String(product.price);
         $("productEmoji").value = product.emoji || "";
+        updateIconPicker();
         $("saveProductButton").textContent = "Save changes";
         $("cancelEditButton").hidden = false;
         $("productName").focus();
@@ -321,6 +451,7 @@
       function resetProductForm() {
         $("productForm").reset();
         $("productId").value = "";
+        updateIconPicker();
         $("saveProductButton").textContent = "Add product";
         $("cancelEditButton").hidden = true;
       }
@@ -377,7 +508,7 @@
         }
         renderCart();
         try {
-          const sale = await apiRequest("/api/sales", {
+          const sale = await apiRequest("api/sales", {
             method: "POST",
             body: JSON.stringify(pendingSalePayload)
           });
@@ -433,6 +564,46 @@
       }
 
       $("manageMenuButton").addEventListener("click", openManager);
+      $("adminLoginButton").addEventListener("click", showAdminLogin);
+      $("adminLogoutButton").addEventListener("click", async () => {
+        $("adminLogoutButton").disabled = true;
+        try {
+          await apiRequest("api/admin/logout", { method: "POST" });
+          setAdminAuthenticated(false);
+          closeModal($("managerModal"));
+          resetProductForm();
+          showToast("Admin signed out.");
+        } catch (error) {
+          console.error("Could not sign out the admin:", error);
+          showToast(`Admin sign-out failed: ${error.message}`);
+        } finally {
+          $("adminLogoutButton").disabled = false;
+        }
+      });
+      $("adminLoginForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const submitButton = $("adminLoginSubmit");
+        submitButton.disabled = true;
+        try {
+          await apiRequest("api/admin/login", {
+            method: "POST",
+            body: JSON.stringify({ password: $("adminPassword").value })
+          });
+          $("adminLoginForm").reset();
+          closeModal($("adminLoginModal"));
+          setAdminAuthenticated(true);
+          openManager();
+          showToast("Admin access granted.");
+        } catch (error) {
+          console.error("Admin login failed:", error);
+          $("adminLoginForm").reset();
+          $("adminPassword").focus();
+          showToast(`Admin login failed: ${error.message}`);
+        } finally {
+          submitButton.disabled = false;
+        }
+      });
+      $("adminLoginModal").querySelector(".close-login").addEventListener("click", () => closeModal($("adminLoginModal")));
       $("salesHistoryButton").addEventListener("click", openSalesHistory);
       $("amountReceived").addEventListener("input", updateChange);
       $("amountReceived").addEventListener("keydown", (event) => {
@@ -486,6 +657,7 @@
       });
 
       $("productCategory").innerHTML = categories.map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("");
+      initializeIconPicker();
       function updateClock() {
         const now = new Date();
         $("clockTime").textContent = now.toLocaleTimeString("en-PH", { hour: "2-digit", minute: "2-digit" });
@@ -521,6 +693,7 @@
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) synchronizeMenu();
       });
+      initializeAdminSession();
       initialize();
     })();
   </script>

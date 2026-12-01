@@ -20,6 +20,35 @@ function sendJson(int $status, mixed $payload): never
     exit;
 }
 
+function startAdminSession(): void
+{
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        return;
+    }
+
+    ini_set('session.use_only_cookies', '1');
+    ini_set('session.use_strict_mode', '1');
+    session_name('wonder_pos_admin');
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path' => '/',
+        'secure' => isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'httponly' => true,
+        'samesite' => 'Strict',
+    ]);
+    if (!session_start()) {
+        throw new RuntimeException('Admin session could not be started.');
+    }
+}
+
+function requireAdmin(): void
+{
+    startAdminSession();
+    if (($_SESSION['admin_authenticated'] ?? false) !== true) {
+        throw new ApiError(401, 'Admin login is required.');
+    }
+}
+
 function readJson(): mixed
 {
     $body = file_get_contents('php://input');
@@ -96,6 +125,27 @@ function listProducts(PDO $database): array
         $row['price'] = (float)$row['price'];
         return $row;
     }, $rows);
+}
+
+function getDailySalesTotal(PDO $database): array
+{
+    $timezone = new DateTimeZone('Asia/Manila');
+    $today = new DateTimeImmutable('today', $timezone);
+    $tomorrow = $today->modify('+1 day');
+    $rows = $database->query('SELECT created_at, total FROM sales')->fetchAll();
+    $totalCents = 0;
+
+    foreach ($rows as $row) {
+        $createdAt = (new DateTimeImmutable($row['created_at'], $timezone))->setTimezone($timezone);
+        if ($createdAt >= $today && $createdAt < $tomorrow) {
+            $totalCents += (int)round((float)$row['total'] * 100);
+        }
+    }
+
+    return [
+        'date' => $today->format('Y-m-d'),
+        'total' => $totalCents / 100,
+    ];
 }
 
 function saveProducts(PDO $database, mixed $value): array
@@ -247,10 +297,58 @@ function createSale(PDO $database, mixed $value): array
 }
 
 try {
-    $database = connectDatabase();
     $resource = $_GET['resource'] ?? '';
     $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+    if ($resource === 'admin/session' && $method === 'GET') {
+        startAdminSession();
+        sendJson(200, ['authenticated' => ($_SESSION['admin_authenticated'] ?? false) === true]);
+    }
+    if ($resource === 'admin/login' && $method === 'POST') {
+        $adminPassword = getenv('POS_ADMIN_PASSWORD');
+        if ($adminPassword === false || $adminPassword === '') {
+            throw new ApiError(503, 'Admin login is not configured on the server.');
+        }
+
+        $payload = readJson();
+        $password = is_array($payload) ? ($payload['password'] ?? null) : null;
+        if (
+            !is_string($password) || $password === '' || strlen($password) > 1024 ||
+            !hash_equals($adminPassword, $password)
+        ) {
+            throw new ApiError(401, 'The admin password is incorrect.');
+        }
+
+        startAdminSession();
+        if (!session_regenerate_id(true)) {
+            throw new RuntimeException('Admin session could not be renewed.');
+        }
+        $_SESSION['admin_authenticated'] = true;
+        sendJson(200, ['authenticated' => true]);
+    }
+    if ($resource === 'admin/logout' && $method === 'POST') {
+        startAdminSession();
+        $_SESSION = [];
+        if (ini_get('session.use_cookies')) {
+            $cookie = session_get_cookie_params();
+            setcookie(session_name(), '', [
+                'expires' => time() - 42000,
+                'path' => $cookie['path'],
+                'domain' => $cookie['domain'],
+                'secure' => $cookie['secure'],
+                'httponly' => $cookie['httponly'],
+                'samesite' => $cookie['samesite'] ?? 'Strict',
+            ]);
+        }
+        session_destroy();
+        sendJson(200, ['authenticated' => false]);
+    }
+
+    if ($resource === 'products' && $method === 'PUT') {
+        requireAdmin();
+    }
+
+    $database = connectDatabase();
     if ($resource === 'health' && $method === 'GET') {
         $database->query('SELECT 1');
         sendJson(200, ['status' => 'ok']);
@@ -263,9 +361,19 @@ try {
     }
     if ($resource === 'sales' && $method === 'GET') {
         $rows = $database->query(
-            'SELECT id, created_at, total, received, lines_json FROM sales ORDER BY id DESC LIMIT 100'
+            'SELECT id, created_at, total, received, lines_json
+             FROM (
+                 SELECT id, created_at, total, received, lines_json
+                 FROM sales
+                 ORDER BY id DESC
+                 LIMIT 100
+             ) AS recent_sales
+             ORDER BY id ASC'
         )->fetchAll();
         sendJson(200, array_map('saleResponse', $rows));
+    }
+    if ($resource === 'sales/daily-total' && $method === 'GET') {
+        sendJson(200, getDailySalesTotal($database));
     }
     if ($resource === 'sales' && $method === 'POST') {
         sendJson(201, createSale($database, readJson()));

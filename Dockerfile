@@ -1,12 +1,10 @@
-FROM python:3.13-slim
+FROM php:8.3-apache
 
-WORKDIR /app
+RUN docker-php-ext-install pdo_mysql \
+    && a2enmod rewrite
 
-COPY server.py index.html styles.css ./
+WORKDIR /var/www/html
 
-ENV PORT=8000
-ENV DATABASE_PATH=/data/pos_db.sqlite3
+COPY index.html styles.css api.php dbconnect.php .htaccess ./
 
-EXPOSE 8000
-
-CMD ["python", "server.py"]
+EXPOSE 80

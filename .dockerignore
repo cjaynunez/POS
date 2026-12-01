@@ -2,8 +2,6 @@
 .gitignore
 .dockerignore
 .env
-legacy-pos.db
 compose.yaml
 Dockerfile
-__pycache__
-*.py[cod]
+wonder_db.sql

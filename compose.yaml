@@ -1,7 +1,68 @@
 services:
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    command: tunnel --no-autoupdate --url http://host.docker.internal:8081
-    profiles:
-      - public
+  mysql:
+    image: mysql:8.0
+    container_name: wonder-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: wonder_db
+      MYSQL_ROOT_HOST: localhost
+      POS_DB_PASSWORD: ${POS_DB_PASSWORD:?Set POS_DB_PASSWORD in .env}
+      MYSQL_ADMIN_PASSWORD: ${MYSQL_ADMIN_PASSWORD:?Set MYSQL_ADMIN_PASSWORD in .env}
+    volumes:
+      - wonder_mysql_data:/var/lib/mysql
+      - ./wonder_db.sql:/docker-entrypoint-initdb.d/01-wonder-db.sql:ro
+      - ./docker/mysql/create-app-user.sh:/docker-entrypoint-initdb.d/02-create-app-user.sh:ro
+    networks:
+      pos:
+        ipv4_address: 172.30.0.2
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping --host=127.0.0.1 --user=root --password=\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
     restart: unless-stopped
+
+  phpmyadmin:
+    image: phpmyadmin:5-apache
+    container_name: wonder-phpmyadmin
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      PMA_ARBITRARY: "0"
+    ports:
+      - "127.0.0.1:${PMA_HTTP_PORT:-8084}:80"
+    networks:
+      - pos
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+
+  pos:
+    build: .
+    container_name: wonder-pos
+    ports:
+      - "127.0.0.1:${POS_HTTP_PORT:-8083}:80"
+    environment:
+      POS_DB_HOST: mysql
+      POS_DB_PORT: 3306
+      POS_DB_NAME: wonder_db
+      POS_DB_USER: wonder_pos_app
+      POS_DB_PASSWORD: ${POS_DB_PASSWORD:?Set POS_DB_PASSWORD in .env}
+      POS_ADMIN_PASSWORD: ${POS_ADMIN_PASSWORD:?Set POS_ADMIN_PASSWORD in .env}
+    networks:
+      - pos
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  wonder_mysql_data:
+
+networks:
+  pos:
+    name: wonder-pos-network
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

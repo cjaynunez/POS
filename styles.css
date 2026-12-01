@@ -131,15 +131,20 @@
     .modal-backdrop { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 20px; background: #000a; backdrop-filter: blur(7px); }
     .modal-backdrop[hidden] { display: none; }
     .modal { width: min(100%, 440px); max-height: min(90vh, 760px); overflow: auto; border: 1px solid #414139; border-radius: 18px; background: #191a17; box-shadow: 0 30px 100px #0009; }
+    .admin-login-modal { width: min(100%, 380px); }
     .modal-header { display: flex; justify-content: space-between; align-items: center; padding: 19px 21px; border-bottom: 1px solid var(--line); }
     .modal-header h2 { margin: 0; font-size: 16px; }
     .icon-button { width: 30px; height: 30px; border-radius: 8px; background: #ffffff0c; font-size: 18px; }
     .icon-button:hover { background: #ffffff18; }
     .product-form { display: grid; gap: 13px; padding: 20px; }
     .field { display: grid; gap: 6px; }
-    .field label { color: #cac8bd; font-size: 11px; font-weight: 700; }
+    .field label, .field-label { color: #cac8bd; font-size: 11px; font-weight: 700; }
     .field input, .field select { width: 100%; padding: 10px 11px; border: 1px solid var(--line); border-radius: 9px; outline: none; background: #11120f; color: var(--text); }
     .field input:focus, .field select:focus { border-color: var(--accent); }
+    .emoji-picker { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px; }
+    .emoji-option { min-height: 42px; border: 1px solid var(--line); border-radius: 9px; background: #11120f; font-size: 21px; }
+    .emoji-option:hover, .emoji-option.selected { border-color: var(--accent); background: #ff6b351b; }
+    .emoji-option:focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
     .form-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 5px; }
     .form-actions .primary-button { width: auto; padding: 10px 18px; }
     .manager-list { padding: 5px 20px 20px; }
@@ -152,6 +157,10 @@
     .manager-actions button:hover { border-color: var(--accent); }
     .manager-actions .delete-product:hover { border-color: var(--danger); color: var(--danger); }
     .sales-modal { width: min(100%, 620px); }
+    .daily-sales-summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 16px 20px 20px 32px; padding: 14px 15px; border: 1px solid var(--line); border-radius: 12px; background: #20211d; }
+    .daily-sales-summary > span { margin-left: 16px; font-size: 12px; font-weight: 750; }
+    .daily-sales-summary small { display: block; margin-top: 5px; color: var(--muted); font-size: 10px; }
+    .daily-sales-summary strong { color: var(--green); font-size: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .sales-history-list { padding: 7px 20px 20px; }
     .sales-history-item { padding: 14px 0; border-bottom: 1px solid #ffffff0d; }
     .sales-history-heading, .sales-history-total { display: flex; justify-content: space-between; gap: 12px; }
